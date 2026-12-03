@@ -11,6 +11,7 @@ const request = require('supertest');
 const mongoose = require('mongoose');
 const app = require('../../app');
 const File = require('../../src/models/File');
+const FileMetadata = require('../../src/models/FileMetadata');
 const crypto = require('crypto');
 
 // Helper to generate HMAC signature for requests
@@ -18,6 +19,26 @@ function generateHmac(userId, email, role) {
   const secret = process.env.GATEWAY_INTERNAL_SECRET || 'test-secret-for-integration-tests';
   const hmacPayload = `${userId}:${email}:${role}`;
   return crypto.createHmac('sha256', secret).update(hmacPayload).digest('hex');
+}
+
+// Business metadata (description, tags, visibility) lives in FileMetadata, not on File.
+// Seed a File and, when `metadata` is given, its FileMetadata record.
+async function createFile({ metadata, ...doc }) {
+  const file = await File.create(doc);
+  if (metadata) {
+    await FileMetadata.create({
+      fileId: file._id,
+      tenantId: doc.tenantId,
+      business: metadata,
+      audit: { uploader: doc.uploader },
+    });
+  }
+  return file;
+}
+
+async function descriptionOf(fileId) {
+  const meta = await FileMetadata.findOne({ fileId }).lean();
+  return meta?.business?.description;
 }
 
 // Helper to create authenticated request headers
@@ -49,18 +70,20 @@ describe('Tenant Isolation Integration Tests', () => {
   beforeEach(async () => {
     // Clean database before each test
     await File.deleteMany({});
+    await FileMetadata.deleteMany({});
   });
 
   afterAll(async () => {
     // Clean up and close connection
     await File.deleteMany({});
+    await FileMetadata.deleteMany({});
     await mongoose.connection.close();
   });
 
   describe('File Listing Isolation', () => {
     it('should NOT return files from other tenants', async () => {
       // Create files for two different tenants directly in DB
-      await File.create({
+      await createFile({
         tenantId: TENANT_A,
         originalName: 'tenant-a-file.jpg',
         storageKey: 'tenant-a/file1.jpg',
@@ -72,7 +95,7 @@ describe('Tenant Isolation Integration Tests', () => {
         status: 'active',
       });
 
-      await File.create({
+      await createFile({
         tenantId: TENANT_B,
         originalName: 'tenant-b-file.jpg',
         storageKey: 'tenant-b/file1.jpg',
@@ -107,7 +130,7 @@ describe('Tenant Isolation Integration Tests', () => {
 
     it('should return empty list for tenant with no files', async () => {
       // Create file for tenant A only
-      await File.create({
+      await createFile({
         tenantId: TENANT_A,
         originalName: 'file.jpg',
         storageKey: 'tenant-a/file.jpg',
@@ -132,7 +155,7 @@ describe('Tenant Isolation Integration Tests', () => {
   describe('File Retrieval by ID Isolation', () => {
     it('should NOT allow access to files from other tenants by ID', async () => {
       // Create file for tenant A
-      const fileA = await File.create({
+      const fileA = await createFile({
         tenantId: TENANT_A,
         originalName: 'confidential.pdf',
         storageKey: 'tenant-a/confidential.pdf',
@@ -157,7 +180,7 @@ describe('Tenant Isolation Integration Tests', () => {
 
     it('should allow access to own tenant files by ID', async () => {
       // Create file for tenant A
-      const fileA = await File.create({
+      const fileA = await createFile({
         tenantId: TENANT_A,
         originalName: 'report.pdf',
         storageKey: 'tenant-a/report.pdf',
@@ -175,15 +198,15 @@ describe('Tenant Isolation Integration Tests', () => {
         .set(createAuthHeaders(TENANT_A, USER_A, 'user'));
 
       expect(response.status).toBe(200);
-      expect(response.body.data.file.id).toBe(fileA._id.toString());
-      expect(response.body.data.file.tenantId).toBe(TENANT_A);
+      expect(response.body.data.id).toBe(fileA._id.toString());
+      expect(response.body.data.tenantId).toBe(TENANT_A);
     });
   });
 
   describe('File Update Isolation', () => {
     it('should NOT allow updating files from other tenants', async () => {
       // Create file for tenant A
-      const fileA = await File.create({
+      const fileA = await createFile({
         tenantId: TENANT_A,
         originalName: 'original.jpg',
         storageKey: 'tenant-a/original.jpg',
@@ -200,19 +223,18 @@ describe('Tenant Isolation Integration Tests', () => {
       const response = await request(app)
         .patch(`/api/files/${fileA._id}`)
         .set(createAuthHeaders(TENANT_B, USER_B, 'user'))
-        .send({ description: 'Malicious update' });
+        .send({ metadata: { description: 'Malicious update' } });
 
       // Should return 404 (file not found for this tenant)
       expect(response.status).toBe(404);
 
       // Verify file was NOT updated
-      const fileCheck = await File.findById(fileA._id);
-      expect(fileCheck.metadata.description).toBe('Original description');
+      expect(await descriptionOf(fileA._id)).toBe('Original description');
     });
 
     it('should allow updating own tenant files', async () => {
       // Create file for tenant A
-      const fileA = await File.create({
+      const fileA = await createFile({
         tenantId: TENANT_A,
         originalName: 'update-test.jpg',
         storageKey: 'tenant-a/update-test.jpg',
@@ -229,21 +251,20 @@ describe('Tenant Isolation Integration Tests', () => {
       const response = await request(app)
         .patch(`/api/files/${fileA._id}`)
         .set(createAuthHeaders(TENANT_A, USER_A, 'user'))
-        .send({ description: 'Updated description' });
+        .send({ metadata: { description: 'Updated description' } });
 
       expect(response.status).toBe(200);
       expect(response.body.data.file.metadata.description).toBe('Updated description');
 
       // Verify in database
-      const fileCheck = await File.findById(fileA._id);
-      expect(fileCheck.metadata.description).toBe('Updated description');
+      expect(await descriptionOf(fileA._id)).toBe('Updated description');
     });
   });
 
   describe('File Deletion Isolation', () => {
     it('should NOT allow deleting files from other tenants', async () => {
       // Create file for tenant A
-      const fileA = await File.create({
+      const fileA = await createFile({
         tenantId: TENANT_A,
         originalName: 'protected.jpg',
         storageKey: 'tenant-a/protected.jpg',
@@ -271,7 +292,7 @@ describe('Tenant Isolation Integration Tests', () => {
 
     it('should allow admin to delete own tenant files', async () => {
       // Create file for tenant A
-      const fileA = await File.create({
+      const fileA = await createFile({
         tenantId: TENANT_A,
         originalName: 'delete-test.jpg',
         storageKey: 'tenant-a/delete-test.jpg',
@@ -299,7 +320,7 @@ describe('Tenant Isolation Integration Tests', () => {
   describe('Search and Filter Isolation', () => {
     it('should NOT return files from other tenants in search results', async () => {
       // Create files with similar names in different tenants
-      await File.create({
+      await createFile({
         tenantId: TENANT_A,
         originalName: 'secret-report.pdf',
         storageKey: 'tenant-a/secret-report.pdf',
@@ -312,7 +333,7 @@ describe('Tenant Isolation Integration Tests', () => {
         metadata: { description: 'Tenant A secret data' },
       });
 
-      await File.create({
+      await createFile({
         tenantId: TENANT_B,
         originalName: 'secret-report.pdf',
         storageKey: 'tenant-b/secret-report.pdf',
@@ -347,10 +368,82 @@ describe('Tenant Isolation Integration Tests', () => {
     });
   });
 
+  describe('Metadata-backed filters', () => {
+    const base = {
+      size: 100, mimeType: 'text/plain', extension: 'txt', status: 'active',
+    };
+
+    it('finds a file by description only, within the caller tenant', async () => {
+      await createFile({ ...base, tenantId: TENANT_A, uploader: USER_A, originalName: 'a.txt',
+        storageKey: 'a/a.txt', metadata: { description: 'quarterly invoice' } });
+      await createFile({ ...base, tenantId: TENANT_B, uploader: USER_B, originalName: 'b.txt',
+        storageKey: 'b/b.txt', metadata: { description: 'quarterly invoice' } });
+
+      const res = await request(app)
+        .get('/api/files?search=invoice')
+        .set(createAuthHeaders(TENANT_A, USER_A, 'user'));
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.files).toHaveLength(1);
+      expect(res.body.data.files[0].originalName).toBe('a.txt');
+    });
+
+    it('treats search input literally, not as a regex', async () => {
+      await createFile({ ...base, tenantId: TENANT_A, uploader: USER_A, originalName: 'plain.txt',
+        storageKey: 'a/plain.txt' });
+
+      const res = await request(app)
+        .get('/api/files?search=.*')
+        .set(createAuthHeaders(TENANT_A, USER_A, 'user'));
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.files).toHaveLength(0);
+    });
+
+    it('filters by tag', async () => {
+      await createFile({ ...base, tenantId: TENANT_A, uploader: USER_A, originalName: 'tagged.txt',
+        storageKey: 'a/tagged.txt', metadata: { tags: ['contract'] } });
+      await createFile({ ...base, tenantId: TENANT_A, uploader: USER_A, originalName: 'other.txt',
+        storageKey: 'a/other.txt', metadata: { tags: ['misc'] } });
+
+      const res = await request(app)
+        .get('/api/files?tags=contract')
+        .set(createAuthHeaders(TENANT_A, USER_A, 'user'));
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.files.map((f) => f.originalName)).toEqual(['tagged.txt']);
+    });
+
+    it('lets another user in the same tenant read a public file, but not a private one', async () => {
+      const pub = await createFile({ ...base, tenantId: TENANT_A, uploader: USER_A, originalName: 'pub.txt',
+        storageKey: 'a/pub.txt', metadata: { isPublic: true } });
+      const priv = await createFile({ ...base, tenantId: TENANT_A, uploader: USER_A, originalName: 'priv.txt',
+        storageKey: 'a/priv.txt', metadata: { isPublic: false } });
+
+      const other = createAuthHeaders(TENANT_A, 'someone-else', 'user');
+      expect((await request(app).get(`/api/files/${pub._id}`).set(other)).status).toBe(200);
+      expect((await request(app).get(`/api/files/${priv._id}`).set(other)).status).toBe(404);
+    });
+
+    it('creates the metadata record when updating a file that has none', async () => {
+      const file = await createFile({ ...base, tenantId: TENANT_A, uploader: USER_A, originalName: 'legacy.txt',
+        storageKey: 'a/legacy.txt' });
+
+      const res = await request(app)
+        .patch(`/api/files/${file._id}`)
+        .set(createAuthHeaders(TENANT_A, USER_A, 'user'))
+        .send({ metadata: { description: 'now described' } });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.file.metadata.description).toBe('now described');
+      expect(await descriptionOf(file._id)).toBe('now described');
+    });
+  });
+
   describe('Admin Role Tenant Isolation', () => {
     it('should NOT allow admin from one tenant to access another tenant data', async () => {
       // Create file for tenant A
-      const fileA = await File.create({
+      const fileA = await createFile({
         tenantId: TENANT_A,
         originalName: 'tenant-a-admin-file.jpg',
         storageKey: 'tenant-a/admin-file.jpg',

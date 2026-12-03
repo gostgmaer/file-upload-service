@@ -187,28 +187,47 @@ describe('DELETE /api/files/:id', () => {
   it('soft-deletes a file', async () => {
     mockDeleteFile.mockResolvedValue(makeFileDoc({ status: 'deleted' }));
 
+    // Soft delete is open to any authenticated user; FileService enforces ownership.
     const res = await request(app)
       .delete('/api/files/507f1f77bcf86cd799439011')
-      .set(HEADERS);
+      .set({ ...HEADERS, 'x-user-role': 'user' });
 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(mockDeleteFile).toHaveBeenCalledWith(
-      '507f1f77bcf86cd799439011', 'user-1', 'tenant-1', expect.any(String), false
+      '507f1f77bcf86cd799439011', 'user-1', 'tenant-1', expect.any(String), false, { isAdmin: false }
     );
   });
 
-  it('permanently deletes a file', async () => {
+  it('rejects an anonymous soft delete', async () => {
+    const res = await request(app)
+      .delete('/api/files/507f1f77bcf86cd799439011')
+      .set(HEADERS);
+
+    expect(res.status).toBe(401);
+    expect(mockDeleteFile).not.toHaveBeenCalled();
+  });
+
+  it('permanently deletes a file as admin', async () => {
     mockDeleteFile.mockResolvedValue({ message: 'File permanently deleted' });
 
     const res = await request(app)
       .delete('/api/files/507f1f77bcf86cd799439011/permanent')
-      .set(HEADERS);
+      .set({ ...HEADERS, 'x-user-role': 'admin' });
 
     expect(res.status).toBe(200);
     expect(mockDeleteFile).toHaveBeenCalledWith(
-      '507f1f77bcf86cd799439011', 'user-1', 'tenant-1', expect.any(String), true
+      '507f1f77bcf86cd799439011', 'user-1', 'tenant-1', expect.any(String), true, { isAdmin: true }
     );
+  });
+
+  it('rejects a permanent delete from a non-admin user', async () => {
+    const res = await request(app)
+      .delete('/api/files/507f1f77bcf86cd799439011/permanent')
+      .set({ ...HEADERS, 'x-user-role': 'user' });
+
+    expect(res.status).toBe(403);
+    expect(mockDeleteFile).not.toHaveBeenCalled();
   });
 });
 

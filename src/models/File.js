@@ -1,4 +1,8 @@
 const mongoose = require('mongoose');
+// Register FileMetadata before any query populates the `metadataDoc` virtual below.
+// It used to be required only inside the upload path, so listing files on a fresh
+// process failed with "Schema hasn't been registered for model FileMetadata".
+require('./FileMetadata');
 
 const versionSchema = new mongoose.Schema({
   versionId: { type: String, required: true },
@@ -61,7 +65,10 @@ fileSchema.virtual('metadataDoc', {
 });
 
 fileSchema.virtual('currentVersion').get(function () {
-  if (this.versions.length === 0) {
+  // Older documents (and lean/partial selects) can lack `versions`; one such doc
+  // used to crash serialization of the whole file list with a 500.
+  const versions = this.versions || [];
+  if (versions.length === 0) {
     return {
       versionId: '1',
       storageKey: this.storageKey,
@@ -70,7 +77,7 @@ fileSchema.virtual('currentVersion').get(function () {
       createdAt: this.createdAt,
     };
   }
-  return this.versions[this.versions.length - 1];
+  return versions[versions.length - 1];
 });
 
 module.exports = mongoose.model('File', fileSchema);

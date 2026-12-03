@@ -188,9 +188,12 @@ class FileService {
         // match nothing instead. Read call sites (getFileById/download) opt
         // into the wider allowPublic match explicitly; mutation call sites
         // (rename/update/replace/delete) keep the strict owner-only match.
-        query.$or = allowPublic
-          ? [{ uploader: userId }, { 'metadata.isPublic': true }]
-          : [{ uploader: userId }];
+        // Visibility lives in FileMetadata.business.isPublic (File has no `metadata`
+        // path), so the old `metadata.isPublic` match never let anyone read a public file.
+        const FileMetadata = require('../models/FileMetadata');
+        const isPublic = allowPublic
+          && (await FileMetadata.exists({ fileId, tenantId, 'business.isPublic': true }));
+        if (!isPublic) query.uploader = userId;
       }
 
       const file = await File.findOne(query).populate('metadataDoc');
@@ -212,24 +215,35 @@ class FileService {
       if (filters.uploader) query.uploader = filters.uploader;
       if (filters.mimeType) query.mimeType = filters.mimeType;
       if (filters.category) query.category = filters.category;
-      if (filters.tags && filters.tags.length > 0) {
-        query['metadata.tags'] = { $in: filters.tags };
-      }
       if (filters.dateFrom || filters.dateTo) {
         query.createdAt = {};
         if (filters.dateFrom) query.createdAt.$gte = new Date(filters.dateFrom);
         if (filters.dateTo) query.createdAt.$lte = new Date(filters.dateTo);
       }
-      if (filters.search) {
-        query.$or = [
-          { originalName: { $regex: filters.search, $options: 'i' } },
-          { 'metadata.description': { $regex: filters.search, $options: 'i' } },
-        ];
+
+      // Business metadata (tags, description, visibility, language, links) lives in the
+      // FileMetadata collection, not on File. These filters used to query `metadata.*`
+      // on File, a path that no longer exists, so they silently matched nothing.
+      const FileMetadata = require('../models/FileMetadata');
+      const metaQuery = { tenantId };
+      if (filters.tags && filters.tags.length > 0) metaQuery['business.tags'] = { $in: filters.tags };
+      if (filters.isPublic !== undefined) metaQuery['business.isPublic'] = filters.isPublic;
+      if (filters.language) metaQuery['business.language'] = filters.language;
+      if (filters.linkedEntityType) metaQuery['business.linkedTo.entityType'] = filters.linkedEntityType;
+      if (filters.linkedEntityId) metaQuery['business.linkedTo.entityId'] = filters.linkedEntityId;
+      if (Object.keys(metaQuery).length > 1) {
+        query._id = { $in: await FileMetadata.distinct('fileId', metaQuery) };
       }
-      if (filters.isPublic !== undefined) query['metadata.isPublic'] = filters.isPublic;
-      if (filters.language) query['metadata.language'] = filters.language;
-      if (filters.linkedEntityType) query['metadata.linkedTo.entityType'] = filters.linkedEntityType;
-      if (filters.linkedEntityId) query['metadata.linkedTo.entityId'] = filters.linkedEntityId;
+
+      if (filters.search) {
+        // Escape user input: it is matched literally, never as a regex pattern.
+        const pattern = new RegExp(String(filters.search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+        const describedIds = await FileMetadata.distinct('fileId', {
+          tenantId,
+          'business.description': pattern,
+        });
+        query.$or = [{ originalName: pattern }, { _id: { $in: describedIds } }];
+      }
 
       const sort = { [sortBy]: sortOrder };
       const skip = (page - 1) * limit;
@@ -279,45 +293,38 @@ class FileService {
     try {
       const file = await this.getFileById(fileId, tenantId, userId, accessOptions);
 
-      const allowedUpdates = ['originalName', 'category', 'metadata'];
-      const updateData = {};
+      // File-level fields stay on File. Business metadata lives in FileMetadata.business:
+      // it used to be written to `metadata.*` on File, a path the schema no longer has,
+      // so Mongoose dropped every metadata edit without an error.
+      const fileUpdate = {};
+      if (updates.originalName !== undefined) fileUpdate.originalName = updates.originalName;
+      if (updates.category !== undefined) fileUpdate.category = updates.category;
 
-      Object.keys(updates).forEach((key) => {
-        if (allowedUpdates.includes(key)) {
-          if (key === 'metadata') {
-            if (updates.metadata.description !== undefined)
-              updateData['metadata.description'] = updates.metadata.description;
-            if (updates.metadata.tags !== undefined)
-              updateData['metadata.tags'] = updates.metadata.tags;
-            if (updates.metadata.custom !== undefined)
-              updateData['metadata.custom'] = updates.metadata.custom;
-            if (updates.metadata.title !== undefined)
-              updateData['metadata.title'] = updates.metadata.title;
-            if (updates.metadata.altText !== undefined)
-              updateData['metadata.altText'] = updates.metadata.altText;
-            if (updates.metadata.author !== undefined)
-              updateData['metadata.author'] = updates.metadata.author;
-            if (updates.metadata.source !== undefined)
-              updateData['metadata.source'] = updates.metadata.source;
-            if (updates.metadata.language !== undefined)
-              updateData['metadata.language'] = updates.metadata.language;
-            if (updates.metadata.expiresAt !== undefined)
-              updateData['metadata.expiresAt'] = updates.metadata.expiresAt;
-            if (updates.metadata.isPublic !== undefined)
-              updateData['metadata.isPublic'] = updates.metadata.isPublic;
-            if (updates.metadata.linkedTo !== undefined)
-              updateData['metadata.linkedTo'] = updates.metadata.linkedTo;
-          } else {
-            updateData[key] = updates[key];
-          }
+      const businessFields = [
+        'description', 'tags', 'custom', 'title', 'altText', 'author',
+        'source', 'language', 'expiresAt', 'isPublic', 'linkedTo',
+      ];
+      const metaUpdate = {};
+      if (updates.metadata) {
+        for (const field of businessFields) {
+          if (updates.metadata[field] !== undefined) metaUpdate[`business.${field}`] = updates.metadata[field];
         }
-      });
+      }
+      if (updates.category !== undefined) metaUpdate['business.category'] = updates.category;
 
-      const updatedFile = await File.findOneAndUpdate(
-        { _id: fileId, tenantId },
-        updateData,
-        { new: true, runValidators: true }
-      );
+      if (Object.keys(fileUpdate).length > 0) {
+        await File.updateOne({ _id: file._id, tenantId }, fileUpdate, { runValidators: true });
+      }
+      if (Object.keys(metaUpdate).length > 0) {
+        const FileMetadata = require('../models/FileMetadata');
+        await FileMetadata.findOneAndUpdate(
+          { fileId: file._id, tenantId },
+          { $set: metaUpdate, $setOnInsert: { fileId: file._id, tenantId, 'audit.uploader': file.uploader || userId || 'unknown' } },
+          { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+        );
+      }
+
+      const updatedFile = await File.findOne({ _id: file._id, tenantId }).populate('metadataDoc');
 
       await this.updateTransaction(transaction._id, 'success');
 
