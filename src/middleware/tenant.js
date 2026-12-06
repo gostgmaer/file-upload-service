@@ -36,8 +36,8 @@ const tenantMiddleware = (req, res, next) => {
 	// super_admin and service_account from IAM are full admins here.
 	// member/customer are authenticated users.
 	const iamRole = rawUserRole ? rawUserRole.toLowerCase().trim() : "anonymous";
-	const IAM_ADMIN_ROLES = ["super_admin", "admin", "service_account"];
-	const IAM_USER_ROLES  = ["member", "customer", "viewer"];
+	const IAM_ADMIN_ROLES = ["super_admin", "tenant_admin", "admin", "service_account"];
+	const IAM_USER_ROLES  = ["member", "customer", "client", "staff", "viewer"];
 	if (IAM_ADMIN_ROLES.includes(iamRole)) {
 		req.userRole = "admin";
 	} else if (IAM_USER_ROLES.includes(iamRole)) {

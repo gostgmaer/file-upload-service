@@ -25,7 +25,8 @@ jest.mock('../src/services/FileService', () =>
 const request = require('supertest');
 const app     = require('../app');
 
-const HEADERS = { 'x-tenant-id': 'tenant-1', 'x-user-id': 'user-1' };
+// Every bulk route is admin-only (requireAdmin), so the suite calls as admin.
+const HEADERS = { 'x-tenant-id': 'tenant-1', 'x-user-id': 'user-1', 'x-user-role': 'admin' };
 
 beforeEach(() => jest.clearAllMocks());
 
@@ -44,6 +45,15 @@ const makeFileDoc = (overrides = {}) => ({
 
 // ── POST /api/files/bulk/delete ───────────────────────────────────────────────
 describe('POST /api/files/bulk/delete', () => {
+  it('rejects a non-admin user', async () => {
+    const res = await request(app)
+      .post('/api/files/bulk/delete')
+      .set({ ...HEADERS, 'x-user-role': 'user' })
+      .send({ ids: ['id1'] });
+    expect(res.status).toBe(403);
+    expect(mockBulkDelete).not.toHaveBeenCalled();
+  });
+
   it('returns 400 when ids is missing', async () => {
     const res = await request(app).post('/api/files/bulk/delete').set(HEADERS).send({});
     expect(res.status).toBe(400);

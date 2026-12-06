@@ -60,6 +60,13 @@ const formatFile = (file) => {
   };
 };
 
+// Raw file document plus the formatted `metadata` block (which lives in FileMetadata).
+// Additive, so clients reading raw fields such as publicUrl keep working.
+const withMetadata = (file) => ({
+  ...(typeof file.toJSON === 'function' ? file.toJSON() : file),
+  metadata: formatFile(file).metadata,
+});
+
 const uploadFiles = catchAsync(async (req, res) => {
   const requestId = uuidv4();
   const tenantId = req.tenantId;
@@ -152,7 +159,11 @@ const getFiles = catchAsync(async (req, res) => {
 
   const result = await fileService.getFiles(tenantId, filters, pagination, sorting);
 
-  return sendSuccess(res, { data: result, message: 'Files retrieved successfully' });
+  // Keep the raw list fields existing clients read (publicUrl, storageKey, ...) and add
+  // the same `metadata` block GET /files/:id returns, which the list used to omit.
+  const files = result.files.map(withMetadata);
+
+  return sendSuccess(res, { data: { ...result, files }, message: 'Files retrieved successfully' });
 });
 
 const getFileById = catchAsync(async (req, res) => {
@@ -232,7 +243,7 @@ const updateFileMetadata = catchAsync(async (req, res) => {
 
   const updatedFile = await fileService.updateFileMetadata(id, req.userId, tenantId, req.body, requestId, { isAdmin });
 
-  return sendSuccess(res, { data: { file: updatedFile, requestId }, message: 'File metadata updated successfully' });
+  return sendSuccess(res, { data: { file: withMetadata(updatedFile), requestId }, message: 'File metadata updated successfully' });
 });
 
 const replaceFileContent = catchAsync(async (req, res) => {
