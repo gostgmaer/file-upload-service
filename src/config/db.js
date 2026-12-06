@@ -41,7 +41,8 @@ const connectDB = async (maxRetries = 5, initialDelay = 2000) => {
 
   const mongoOptions = {
     maxPoolSize: 20,
-    minPoolSize: 2,
+    minPoolSize: 1,
+    maxIdleTimeMS: 60000,
     serverSelectionTimeoutMS: 5000,
     socketTimeoutMS: 45000,
     connectTimeoutMS: 10000,
