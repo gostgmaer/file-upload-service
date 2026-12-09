@@ -124,9 +124,11 @@ const uploadFiles = catchAsync(async (req, res) => {
 
 const getFiles = catchAsync(async (req, res) => {
   const tenantId = req.tenantId;
+  const isAdmin = req.userRole === ROLES.ADMIN;
 
   const filters = {
-    uploader: req.query.uploader,
+    uploader: isAdmin ? req.query.uploader : undefined,
+    visibleToUserId: !isAdmin && req.userId && req.userId !== 'anonymous' ? req.userId : undefined,
     mimeType: req.query.mimeType,
     category: req.query.category,
     tags: req.query.tags
@@ -137,7 +139,11 @@ const getFiles = catchAsync(async (req, res) => {
     dateFrom: req.query.dateFrom,
     dateTo: req.query.dateTo,
     search: req.query.search,
-    isPublic: req.query.isPublic !== undefined ? req.query.isPublic === 'true' : undefined,
+    isPublic: !isAdmin && (!req.userId || req.userId === 'anonymous')
+      ? true
+      : req.query.isPublic !== undefined
+        ? req.query.isPublic === 'true'
+        : undefined,
     language: req.query.language,
     linkedEntityType: req.query.linkedEntityType,
     linkedEntityId: req.query.linkedEntityId,
