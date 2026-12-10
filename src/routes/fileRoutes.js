@@ -87,53 +87,53 @@ router.post(
   uploadFiles
 );
 
-// List files - Public
+// List files - Authenticated (admins see tenant files; users scoped to own + public)
 router.get(
   '/',
   validateQuery,
-  allowPublic,
+  requireAuth,
   getFiles
 );
 
-// Get file metadata - Public
+// Get file metadata - Public for public files, owner/admin for private
 router.get(
   '/:id',
   allowPublic,
   getFileById
 );
 
-// Download file - Public
+// Download file - Public for public files, owner/admin for private
 router.get(
   '/:id/download',
   allowPublic,
   downloadFile
 );
 
-// Metadata/content mutation endpoints - Public
+// Metadata/content mutation endpoints - Authenticated (ownership checked in service)
 
-// Update file metadata - Public
+// Update file metadata - Authenticated
 router.patch(
   '/:id',
   validateUpdate,
-  allowPublic,
+  requireAuth,
   updateFileMetadata
 );
 
-// Rename file - Public
+// Rename file - Authenticated
 router.patch(
   '/:id/rename',
   validateRename,
-  allowPublic,
+  requireAuth,
   renameFile
 );
 
-// Replace file content - Public
+// Replace file content - Authenticated
 router.put(
   '/:id/replace',
   uploadRateLimiter,
   upload.single('file'),
   validateFile,
-  allowPublic,
+  requireAuth,
   replaceFileContent
 );
 

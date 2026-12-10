@@ -225,6 +225,8 @@ class FileService {
       // FileMetadata collection, not on File. These filters used to query `metadata.*`
       // on File, a path that no longer exists, so they silently matched nothing.
       const FileMetadata = require('../models/FileMetadata');
+      const andClauses = [];
+
       const metaQuery = { tenantId };
       if (filters.tags && filters.tags.length > 0) metaQuery['business.tags'] = { $in: filters.tags };
       if (filters.isPublic !== undefined) metaQuery['business.isPublic'] = filters.isPublic;
@@ -232,7 +234,17 @@ class FileService {
       if (filters.linkedEntityType) metaQuery['business.linkedTo.entityType'] = filters.linkedEntityType;
       if (filters.linkedEntityId) metaQuery['business.linkedTo.entityId'] = filters.linkedEntityId;
       if (Object.keys(metaQuery).length > 1) {
-        query._id = { $in: await FileMetadata.distinct('fileId', metaQuery) };
+        andClauses.push({ _id: { $in: await FileMetadata.distinct('fileId', metaQuery) } });
+      }
+
+      if (filters.visibleToUserId && filters.isPublic === undefined) {
+        const publicIds = await FileMetadata.distinct('fileId', {
+          tenantId,
+          'business.isPublic': true,
+        });
+        andClauses.push({
+          $or: [{ uploader: filters.visibleToUserId }, { _id: { $in: publicIds } }],
+        });
       }
 
       if (filters.search) {
@@ -242,7 +254,13 @@ class FileService {
           tenantId,
           'business.description': pattern,
         });
-        query.$or = [{ originalName: pattern }, { _id: { $in: describedIds } }];
+        andClauses.push({ $or: [{ originalName: pattern }, { _id: { $in: describedIds } }] });
+      }
+
+      if (andClauses.length === 1) {
+        Object.assign(query, andClauses[0]);
+      } else if (andClauses.length > 1) {
+        query.$and = andClauses;
       }
 
       const sort = { [sortBy]: sortOrder };

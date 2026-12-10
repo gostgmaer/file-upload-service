@@ -125,27 +125,38 @@ describe('POST /api/files/upload', () => {
 
 // ── List ──────────────────────────────────────────────────────────────────────
 describe('GET /api/files', () => {
-  it('returns paginated file list', async () => {
+  it('rejects anonymous file listing with 401', async () => {
+    const res = await request(app).get('/api/files').set(HEADERS);
+    expect(res.status).toBe(401);
+  });
+
+  it('returns paginated file list and scopes non-admin visibility', async () => {
     mockGetFiles.mockResolvedValue({
       files:      [makeFileDoc()],
       pagination: { page: 1, limit: 20, total: 1, pages: 1 },
     });
 
-    const res = await request(app).get('/api/files').set(HEADERS);
+    const res = await request(app).get('/api/files').set({ ...HEADERS, 'x-user-role': 'user' });
 
     expect(res.status).toBe(200);
     expect(res.body.data).toHaveProperty('files');
     expect(res.body.data).toHaveProperty('pagination');
     expect(res.body.data.pagination.total).toBe(1);
+    expect(mockGetFiles).toHaveBeenCalledWith(
+      'tenant-1',
+      expect.objectContaining({ visibleToUserId: 'user-1' }),
+      expect.any(Object),
+      expect.any(Object)
+    );
   });
 
   it('returns 400 for an invalid sort field', async () => {
-    const res = await request(app).get('/api/files?sort=badfield').set(HEADERS);
+    const res = await request(app).get('/api/files?sort=badfield').set({ ...HEADERS, 'x-user-role': 'user' });
     expect(res.status).toBe(400);
   });
 
   it('returns 400 when page is below 1', async () => {
-    const res = await request(app).get('/api/files?page=0').set(HEADERS);
+    const res = await request(app).get('/api/files?page=0').set({ ...HEADERS, 'x-user-role': 'user' });
     expect(res.status).toBe(400);
   });
 });
@@ -233,10 +244,18 @@ describe('DELETE /api/files/:id', () => {
 
 // ── Update metadata ───────────────────────────────────────────────────────────
 describe('PATCH /api/files/:id', () => {
-  it('returns 400 when body is empty', async () => {
+  it('rejects anonymous metadata update with 401', async () => {
     const res = await request(app)
       .patch('/api/files/507f1f77bcf86cd799439011')
       .set(HEADERS)
+      .send({ category: 'invoices' });
+    expect(res.status).toBe(401);
+  });
+
+  it('returns 400 when body is empty', async () => {
+    const res = await request(app)
+      .patch('/api/files/507f1f77bcf86cd799439011')
+      .set({ ...HEADERS, 'x-user-role': 'user' })
       .send({});
     expect(res.status).toBe(400);
   });
@@ -246,7 +265,7 @@ describe('PATCH /api/files/:id', () => {
 
     const res = await request(app)
       .patch('/api/files/507f1f77bcf86cd799439011')
-      .set(HEADERS)
+      .set({ ...HEADERS, 'x-user-role': 'user' })
       .send({ category: 'invoices' });
 
     expect(res.status).toBe(200);
@@ -260,7 +279,7 @@ describe('PATCH /api/files/:id/rename', () => {
   it('returns 400 when name is missing', async () => {
     const res = await request(app)
       .patch('/api/files/507f1f77bcf86cd799439011/rename')
-      .set(HEADERS)
+      .set({ ...HEADERS, 'x-user-role': 'user' })
       .send({});
     expect(res.status).toBe(400);
   });
@@ -270,7 +289,7 @@ describe('PATCH /api/files/:id/rename', () => {
 
     const res = await request(app)
       .patch('/api/files/507f1f77bcf86cd799439011/rename')
-      .set(HEADERS)
+      .set({ ...HEADERS, 'x-user-role': 'user' })
       .send({ name: 'renamed.pdf' });
 
     expect(res.status).toBe(200);

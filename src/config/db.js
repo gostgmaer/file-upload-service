@@ -41,10 +41,13 @@ const connectDB = async (maxRetries = 5, initialDelay = 2000) => {
 
   const mongoOptions = {
     maxPoolSize: 20,
-    minPoolSize: 2,
-    serverSelectionTimeoutMS: 5000,
+    minPoolSize: 1,
+    maxIdleTimeMS: 60000,
+    serverSelectionTimeoutMS: 15000,
     socketTimeoutMS: 45000,
-    connectTimeoutMS: 10000,
+    heartbeatFrequencyMS: 10000,
+    connectTimeoutMS: 15000,
+    family: 4,
   };
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
