@@ -1,3 +1,9 @@
+const dns = require('dns');
+const net = require('net');
+dns.setDefaultResultOrder('ipv4first');
+if (typeof net.setDefaultAutoSelectFamilyAttemptTimeout === 'function') {
+  net.setDefaultAutoSelectFamilyAttemptTimeout(5000);
+}
 require('dotenv').config();
 const cluster = require('cluster');
 const os = require('os');
