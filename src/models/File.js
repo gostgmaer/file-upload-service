@@ -41,6 +41,10 @@ const fileSchema = new mongoose.Schema(
       uploadId: { type: String },       // S3/R2 multipart upload ID
       expiresAt: { type: Date },        // When the presigned URL / multipart session expires
     },
+    // Previous contents kept by replaceFileContent(). The declaration was dropped in the metadata
+    // refactor while deleteFile/replaceFileContent kept using it, so permanent delete threw
+    // "file.versions is not iterable" (500) for every file and replace could not record versions.
+    versions: { type: [versionSchema], default: [] },
   },
   {
     timestamps: true,
