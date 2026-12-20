@@ -428,6 +428,7 @@ class FileService {
         }
 
         await File.findOneAndDelete({ _id: fileId, tenantId });
+        await require('../models/FileMetadata').deleteOne({ fileId, tenantId });
 
         await this.updateTransaction(transaction._id, 'success');
 
@@ -458,10 +459,16 @@ class FileService {
    * carries its own tenantId for the transaction log).
    */
   async cleanupExpiredFiles(batchSize = 200) {
+    // expiresAt lives on FileMetadata (business.expiresAt), not on File.
+    const FileMetadata = require('../models/FileMetadata');
+    const expiredMeta = await FileMetadata.find({ 'business.expiresAt': { $lte: new Date() } })
+      .limit(batchSize)
+      .lean();
+    const expiresAtById = new Map(expiredMeta.map((m) => [String(m.fileId), m.business.expiresAt]));
     const expired = await File.find({
+      _id: { $in: expiredMeta.map((m) => m.fileId) },
       status: { $ne: 'deleted' },
-      'metadata.expiresAt': { $lte: new Date() },
-    }).limit(batchSize);
+    });
 
     let deleted = 0;
     let failed = 0;
@@ -473,7 +480,7 @@ class FileService {
         'permanent_delete',
         'system:ttl-cleanup',
         `ttl-cleanup-${file._id}`,
-        { reason: 'metadata.expiresAt elapsed', expiresAt: file.metadata.expiresAt }
+        { reason: 'metadata.expiresAt elapsed', expiresAt: expiresAtById.get(String(file._id)) }
       );
 
       try {
@@ -486,6 +493,7 @@ class FileService {
           }
         }
         await File.findByIdAndDelete(file._id);
+        await FileMetadata.deleteOne({ fileId: file._id, tenantId: file.tenantId });
         await this.updateTransaction(transaction._id, 'success');
         deleted++;
       } catch (error) {
