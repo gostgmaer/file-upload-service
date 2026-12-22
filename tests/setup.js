@@ -3,7 +3,9 @@
 // module registry before config/index.js is evaluated.
 
 process.env.NODE_ENV = 'test';
-process.env.MONGO_URI = 'mongodb://localhost:27017/file_service_test';
+// One database per Jest worker: the integration suites clear whole collections, so sharing one made them
+// delete each other's records when they ran in parallel.
+process.env.MONGO_URI = `mongodb://localhost:27017/file_service_test_${process.env.JEST_WORKER_ID || '1'}`;
 process.env.STORAGE_TYPE = 'local';
 process.env.CORS_ORIGIN = '*';
 process.env.DEFAULT_TENANT_ID = 'test-tenant';
