@@ -71,8 +71,9 @@ const globalErrorHandler = (err, req, res, _next) => {
   // JSON parse errors (Express body-parser)
   if (err.type === 'entity.parse.failed') error = handleJsonParseError();
 
-  // MongoDB connection / timeout
-  if (err.name === 'MongoNetworkError' || err.name === 'MongoTimeoutError') {
+  // MongoDB connection / timeout. The driver has several names for "cannot reach the database"
+  // (MongoNetworkTimeoutError, MongoServerSelectionError, MongoPoolClearedError...); all are a retryable 503.
+  if (/^Mongo(ose)?(Network|NetworkTimeout|Timeout|OperationTimeout|ServerSelection|PoolCleared|WaitQueueTimeout|TopologyClosed|NotConnected)Error$/.test(err.name) || /'secureConnect' timed out/.test(err.message || '')) {
     error = AppError.create('Database connection error. Please try again.', 503, ERROR_CODES.INTERNAL_ERROR);
   }
 

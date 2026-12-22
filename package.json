@@ -32,7 +32,7 @@
     "mime": "^4.0.7",
     "mime-types": "^2.1.35",
     "mongoose": "^8.13.1",
-    "multer": "^1.4.5-lts.2",
+    "multer": "^2.5.0",
     "pdf-parse": "^2.4.5",
     "prom-client": "^15.1.0",
     "rate-limit-redis": "^4.3.1",
@@ -46,5 +46,10 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "pnpm": {
+    "overrides": {
+      "mongodb": "6.22.0"
+    }
   }
 }

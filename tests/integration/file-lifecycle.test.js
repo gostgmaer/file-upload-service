@@ -38,7 +38,7 @@ async function seedFile(extra = {}) {
 describe('file lifecycle', () => {
   beforeAll(async () => {
     if (mongoose.connection.readyState === 0) {
-      await mongoose.connect(process.env.MONGODB_URI || process.env.MONGO_URI);
+      await mongoose.connect(process.env.MONGO_URI);
     }
   });
   afterEach(async () => {
